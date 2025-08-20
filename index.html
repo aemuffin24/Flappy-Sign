@@ -1,0 +1,643 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Orange Sign Collector</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#87CEEB" />
+  <style>
+    html, body {
+      height: 100%;
+      margin: 0;
+      background: linear-gradient(180deg, #eaf7ff 0%, #dff2ff 100%);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji";
+      color: #133;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      touch-action: manipulation;
+    }
+    .wrap {
+      min-height: 100%;
+      display: grid;
+      place-items: center;
+      padding: 16px;
+    }
+    #gameContainer {
+      position: relative;
+      width: min(100%, 400px);
+      aspect-ratio: 2 / 3; /* 400x600 */
+      border-radius: 12px;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.15);
+      background: #0002;
+      overflow: hidden;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      background: #87CEEB;
+    }
+    /* HUD */
+    .hud {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      right: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      pointer-events: none;
+      mix-blend-mode: normal;
+    }
+    .score {
+      font-weight: 800;
+      background: rgba(255,255,255,0.85);
+      padding: 6px 10px;
+      border-radius: 999px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+      pointer-events: auto;
+    }
+    .best {
+      font-weight: 700;
+      opacity: 0.8;
+      background: rgba(255,255,255,0.7);
+      padding: 6px 10px;
+      border-radius: 999px;
+      pointer-events: auto;
+    }
+    /* Overlays */
+    .overlay {
+      position: absolute;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      backdrop-filter: blur(2px);
+      background: rgba(0,0,0,0.25);
+      color: white;
+      padding: 16px;
+    }
+    .overlay.visible { display: flex; }
+    .panel {
+      background: rgba(0,0,0,0.55);
+      padding: 18px 20px;
+      border-radius: 12px;
+      max-width: 90%;
+      width: 320px;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.35);
+    }
+    h1 {
+      font-size: 22px;
+      margin: 0 0 8px;
+    }
+    p {
+      margin: 8px 0;
+      opacity: 0.95;
+      line-height: 1.35;
+    }
+    .btn {
+      margin-top: 12px;
+      display: inline-block;
+      background: #ff7a1a;
+      color: white;
+      border: none;
+      padding: 10px 16px;
+      border-radius: 10px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+      transition: transform 0.05s ease-in-out;
+    }
+    .btn:active { transform: translateY(1px) scale(0.99); }
+    .small {
+      font-size: 12px;
+      opacity: 0.9;
+    }
+    .kbd {
+      background: rgba(255,255,255,0.2);
+      border: 1px solid rgba(255,255,255,0.25);
+      padding: 0 6px;
+      border-radius: 6px;
+      font-weight: 700;
+    }
+    /* Footer hint */
+    .hint {
+      margin-top: 10px;
+      font-size: 12px;
+      opacity: 0.8;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div id="gameContainer">
+      <canvas id="gameCanvas" width="400" height="600" aria-label="Game canvas"></canvas>
+
+      <div class="hud">
+        <div class="score">Score: <span id="score">0</span></div>
+        <div class="best">Best: <span id="bestScore">0</span></div>
+      </div>
+
+      <div id="startScreen" class="overlay visible" role="dialog" aria-modal="true">
+        <div class="panel">
+          <h1>Orange Sign Collector</h1>
+          <p>Tap, click, or press <span class="kbd">Space</span> to flap. Collect SIGN coins, avoid pipes.</p>
+          <button id="startBtn" class="btn">Start</button>
+          <div class="hint small">Tip: Wider gaps for chill vibes. You got this!</div>
+        </div>
+      </div>
+
+      <div id="gameOverScreen" class="overlay" role="dialog" aria-modal="true">
+        <div class="panel">
+          <h1>Game Over</h1>
+          <p>Your score: <strong><span id="finalScore">0</span></strong></p>
+          <p>Best: <strong><span id="bestScoreFinal">0</span></strong></p>
+          <button id="restartBtn" class="btn">Restart</button>
+          <div class="hint small">Press <span class="kbd">R</span> to restart</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Game variables and canvas
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d', { alpha: false });
+    ctx.imageSmoothingEnabled = false;
+
+    const startOverlay = document.getElementById('startScreen');
+    const gameOverOverlay = document.getElementById('gameOverScreen');
+    const startBtn = document.getElementById('startBtn');
+    const restartBtn = document.getElementById('restartBtn');
+    const scoreEl = document.getElementById('score');
+    const bestScoreEls = [document.getElementById('bestScore'), document.getElementById('bestScoreFinal')];
+    const finalScoreEl = document.getElementById('finalScore');
+
+    // Game state
+    let gameState = 'ready'; // ready, playing, gameOver
+    let score = 0;
+    let bestScore = parseInt(localStorage.getItem('orangeCollectorBest') || '0', 10);
+
+    // Objects
+    let player = {};
+    let pipes = [];
+    let coins = [];
+    let backgroundX = 0;
+
+    // Constants
+    const GRAVITY = 0.5;
+    const JUMP_FORCE = -8;
+    const PIPE_SPEED = 2;
+    const PIPE_WIDTH = 60;
+    const PIPE_GAP = 200;
+    const PIPE_SPAWN_DISTANCE = 300;
+
+    // Player base sizing (width fixed, height from sprite ratio)
+    const PLAYER_BASE_WIDTH = 60;
+    let PLAYER_BASE_HEIGHT = 60;
+
+    // Assets
+    const assets = {
+      player: null,
+      playerReady: false,
+      coin: null,
+      background: null
+    };
+
+    // Canvas sizing/scaling
+    function initCanvas() {
+      const maxWidth = Math.min(window.innerWidth - 20, 400);
+      const maxHeight = Math.min(window.innerHeight - 20, 600);
+      const aspectRatio = 400 / 600;
+
+      let canvasWidth, canvasHeight;
+      if (maxWidth / maxHeight > aspectRatio) {
+        canvasHeight = maxHeight;
+        canvasWidth = Math.round(maxHeight * aspectRatio);
+      } else {
+        canvasWidth = maxWidth;
+        canvasHeight = Math.round(maxWidth / aspectRatio);
+      }
+
+      canvas.width = canvasWidth;
+      canvas.height = canvasHeight;
+      canvas.style.width = canvasWidth + 'px';
+      canvas.style.height = canvasHeight + 'px';
+
+      window.gameScale = canvasWidth / 400;
+    }
+
+    // Placeholder player sprite (if image missing)
+    function createPlayerPlaceholder() {
+      const c = document.createElement('canvas');
+      c.width = 30; c.height = 30;
+      const g = c.getContext('2d');
+      g.imageSmoothingEnabled = false;
+      // Simple orange diamond with white border
+      g.translate(15, 15);
+      g.rotate(Math.PI / 4);
+      g.fillStyle = '#ff8a00';
+      g.fillRect(-10, -10, 20, 20);
+      g.strokeStyle = '#ffffff';
+      g.lineWidth = 3;
+      g.strokeRect(-10, -10, 20, 20);
+      return c;
+    }
+
+    // Load player image (with graceful fallback)
+    function loadPlayerImage() {
+      const img = new Image();
+      img.src = 'pixelated sign.png'; // place this file next to index.html
+      img.onload = () => {
+        assets.player = img;
+        assets.playerReady = true;
+        const ratio = img.naturalHeight / img.naturalWidth || 1;
+        PLAYER_BASE_HEIGHT = Math.round(PLAYER_BASE_WIDTH * ratio);
+        if (player && typeof player.width !== 'undefined') {
+          player.width = PLAYER_BASE_WIDTH * window.gameScale;
+          player.height = PLAYER_BASE_HEIGHT * window.gameScale;
+        }
+      };
+      img.onerror = () => {
+        console.warn('Player image failed to load. Using placeholder.');
+        const placeholder = createPlayerPlaceholder();
+        assets.player = placeholder;
+        assets.playerReady = true;
+        const ratio = placeholder.height / placeholder.width;
+        PLAYER_BASE_HEIGHT = Math.round(PLAYER_BASE_WIDTH * ratio);
+        if (player && typeof player.width !== 'undefined') {
+          player.width = PLAYER_BASE_WIDTH * window.gameScale;
+          player.height = PLAYER_BASE_HEIGHT * window.gameScale;
+        }
+      };
+    }
+
+    // Coin sprite
+    function createCoinSprite() {
+      const c = document.createElement('canvas');
+      c.width = 40; c.height = 40;
+      const g = c.getContext('2d');
+      g.imageSmoothingEnabled = false;
+
+      g.fillStyle = '#FF6347';
+      g.beginPath(); g.arc(20, 20, 18, 0, Math.PI * 2); g.fill();
+
+      g.fillStyle = '#FF8C00';
+      g.beginPath(); g.arc(20, 20, 15, 0, Math.PI * 2); g.fill();
+
+      g.fillStyle = '#FFB347';
+      g.beginPath(); g.arc(20, 20, 12, 0, Math.PI * 2); g.fill();
+
+      g.fillStyle = '#FF4500';
+      g.fillRect(8, 14, 24, 12);
+
+      g.fillStyle = '#FFFFFF';
+      g.font = 'bold 10px monospace';
+      g.textAlign = 'center';
+      g.fillText('SIGN', 20, 22);
+
+      g.fillStyle = '#FFFF00';
+      g.fillRect(4, 8, 2, 2);
+      g.fillRect(34, 12, 2, 2);
+      g.fillRect(6, 32, 2, 2);
+      g.fillRect(32, 28, 2, 2);
+
+      return c;
+    }
+
+    // Background
+    function createBackground() {
+      const c = document.createElement('canvas');
+      c.width = 800; c.height = 600;
+      const g = c.getContext('2d');
+
+      const gradient = g.createLinearGradient(0, 0, 0, 600);
+      gradient.addColorStop(0, '#87CEEB');
+      gradient.addColorStop(0.7, '#98D8E8');
+      gradient.addColorStop(1, '#B0E0E6');
+      g.fillStyle = gradient;
+      g.fillRect(0, 0, 800, 600);
+
+      // Clouds
+      g.fillStyle = 'rgba(255, 255, 255, 0.9)';
+      [
+        {x: 50, y: 80}, {x: 250, y: 60}, {x: 450, y: 100},
+        {x: 650, y: 70}, {x: 150, y: 140}, {x: 550, y: 120}
+      ].forEach(cloud => {
+        g.beginPath();
+        g.arc(cloud.x, cloud.y, 20, 0, Math.PI * 2);
+        g.arc(cloud.x + 20, cloud.y, 25, 0, Math.PI * 2);
+        g.arc(cloud.x + 40, cloud.y, 20, 0, Math.PI * 2);
+        g.arc(cloud.x + 20, cloud.y - 20, 18, 0, Math.PI * 2);
+        g.fill();
+      });
+
+      // Skyline
+      g.fillStyle = 'rgba(173, 216, 230, 0.6)';
+      const buildings = [
+        {x: 0, width: 80, height: 150},
+        {x: 80, width: 60, height: 120},
+        {x: 140, width: 90, height: 180},
+        {x: 230, width: 70, height: 140},
+        {x: 300, width: 85, height: 160},
+        {x: 385, width: 75, height: 130},
+        {x: 460, width: 95, height: 190},
+        {x: 555, width: 80, height: 145},
+        {x: 635, width: 90, height: 170},
+        {x: 725, width: 75, height: 125}
+      ];
+      buildings.forEach(b => {
+        g.fillRect(b.x, 600 - b.height, b.width, b.height);
+        g.fillStyle = 'rgba(255, 255, 255, 0.3)';
+        for (let y = 600 - b.height + 20; y < 580; y += 25) {
+          for (let x = b.x + 10; x < b.x + b.width - 10; x += 20) {
+            if (Math.random() > 0.3) g.fillRect(x, y, 8, 12);
+          }
+        }
+        g.fillStyle = 'rgba(173, 216, 230, 0.6)';
+      });
+
+      return c;
+    }
+
+    function initAssets() {
+      loadPlayerImage();
+      assets.coin = createCoinSprite();
+      assets.background = createBackground();
+    }
+
+    function initPlayer() {
+      player = {
+        x: canvas.width * 0.2,
+        y: canvas.height * 0.5,
+        width: PLAYER_BASE_WIDTH * window.gameScale,
+        height: PLAYER_BASE_HEIGHT * window.gameScale,
+        velocityY: 0,
+        rotation: 0
+      };
+    }
+
+    function initPipes() {
+      pipes = [];
+      coins = [];
+    }
+
+    function createPipe() {
+      const scaledGap = PIPE_GAP * window.gameScale;
+      const minTop = 50;
+      const maxTop = canvas.height - scaledGap - 100;
+      const pipeHeight = Math.random() * (Math.max(maxTop - minTop, 1)) + minTop;
+
+      const pipe = {
+        x: canvas.width,
+        width: PIPE_WIDTH * window.gameScale,
+        topHeight: pipeHeight,
+        bottomY: pipeHeight + scaledGap,
+        bottomHeight: canvas.height - (pipeHeight + scaledGap),
+        passed: false
+      };
+      pipes.push(pipe);
+
+      const coin = {
+        x: pipe.x + pipe.width / 2 - 20 * window.gameScale,
+        y: pipeHeight + scaledGap / 2 - 20 * window.gameScale,
+        width: 40 * window.gameScale,
+        height: 40 * window.gameScale,
+        collected: false
+      };
+      coins.push(coin);
+    }
+
+    // Input handling
+    function flap() {
+      if (gameState === 'playing') {
+        player.velocityY = JUMP_FORCE;
+        player.rotation = -0.3;
+      }
+    }
+
+    // Start/Restart
+    function startGame() {
+      startOverlay.classList.remove('visible');
+      gameOverOverlay.classList.remove('visible');
+      gameState = 'playing';
+      score = 0;
+      updateScore();
+      initPlayer();
+      initPipes();
+      backgroundX = 0;
+
+      // Spawn first pipe a moment in, then regular spawning is handled in update()
+      setTimeout(() => {
+        if (gameState === 'playing') createPipe();
+      }, 600);
+    }
+
+    function gameOver() {
+      if (gameState !== 'playing') return;
+      gameState = 'gameOver';
+      if (score > bestScore) {
+        bestScore = score;
+        localStorage.setItem('orangeCollectorBest', String(bestScore));
+      }
+      finalScoreEl.textContent = score;
+      bestScoreEls.forEach(el => el.textContent = bestScore);
+      gameOverOverlay.classList.add('visible');
+    }
+
+    function restartGame() {
+      gameOverOverlay.classList.remove('visible');
+      startGame();
+    }
+
+    function updateScore() {
+      scoreEl.textContent = score;
+      bestScoreEls.forEach(el => el.textContent = bestScore);
+    }
+
+    function checkCollision(a, b) {
+      return a.x < b.x + b.width &&
+             a.x + a.width > b.x &&
+             a.y < b.y + b.height &&
+             a.y + a.height > b.y;
+    }
+
+    // Update loop
+    function update() {
+      if (gameState !== 'playing') return;
+
+      // Physics
+      player.velocityY += GRAVITY;
+      player.y += player.velocityY;
+
+      // Rotation feedback
+      player.rotation = Math.min(Math.max(player.velocityY * 0.1, -0.5), 0.5);
+
+      // Bounds
+      if (player.y > canvas.height - player.height || player.y < 0) {
+        gameOver();
+        return;
+      }
+
+      // Background scroll
+      backgroundX -= PIPE_SPEED * window.gameScale;
+      const bgTileWidth = canvas.width;
+      if (backgroundX <= -bgTileWidth) backgroundX += bgTileWidth;
+
+      // Pipes and collisions
+      let hit = false;
+      for (let i = 0; i < pipes.length; i++) {
+        const p = pipes[i];
+        p.x -= PIPE_SPEED * window.gameScale;
+
+        if (checkCollision(player, { x: p.x, y: 0, width: p.width, height: p.topHeight }) ||
+            checkCollision(player, { x: p.x, y: p.bottomY, width: p.width, height: p.bottomHeight })) {
+          hit = true; break;
+        }
+
+        if (!p.passed && player.x > p.x + p.width) {
+          p.passed = true;
+          score += 1;
+          updateScore();
+        }
+      }
+      if (hit) { gameOver(); return; }
+
+      // Coins
+      for (let i = 0; i < coins.length; i++) {
+        const c = coins[i];
+        c.x -= PIPE_SPEED * window.gameScale;
+        if (!c.collected && checkCollision(player, c)) {
+          c.collected = true;
+          score += 5;
+          updateScore();
+        }
+      }
+
+      // Cleanup off-screen
+      pipes = pipes.filter(p => p.x > -p.width);
+      coins = coins.filter(c => c.x > -c.width && !c.collected);
+
+      // Spawn new pipes
+      if (pipes.length === 0 || pipes[pipes.length - 1].x < canvas.width - PIPE_SPAWN_DISTANCE * window.gameScale) {
+        createPipe();
+      }
+    }
+
+    // Draw loop
+    function draw() {
+      ctx.imageSmoothingEnabled = false;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Background tiles
+      const bg = assets.background;
+      const scaledBgWidth = canvas.width;
+      ctx.drawImage(bg, 0, 0, bg.width, bg.height, backgroundX, 0, scaledBgWidth, canvas.height);
+      ctx.drawImage(bg, 0, 0, bg.width, bg.height, backgroundX + scaledBgWidth, 0, scaledBgWidth, canvas.height);
+      if (backgroundX > -scaledBgWidth) {
+        ctx.drawImage(bg, 0, 0, bg.width, bg.height, backgroundX - scaledBgWidth, 0, scaledBgWidth, canvas.height);
+      }
+
+      // Pipes
+      pipes.forEach(pipe => {
+        // Top
+        ctx.fillStyle = '#228B22';
+        ctx.fillRect(pipe.x, 0, pipe.width, pipe.topHeight);
+        ctx.fillStyle = '#32CD32';
+        ctx.fillRect(pipe.x - 5, pipe.topHeight - 20, pipe.width + 10, 20);
+
+        // Bottom
+        ctx.fillStyle = '#228B22';
+        ctx.fillRect(pipe.x, pipe.bottomY, pipe.width, pipe.bottomHeight);
+        ctx.fillStyle = '#32CD32';
+        ctx.fillRect(pipe.x - 5, pipe.bottomY, pipe.width + 10, 20);
+      });
+
+      // Coins
+      coins.forEach(coin => {
+        if (!coin.collected) {
+          ctx.drawImage(assets.coin, coin.x, coin.y, coin.width, coin.height);
+        }
+      });
+
+      // Player
+      if (assets.playerReady && assets.player) {
+        ctx.save();
+        ctx.translate(player.x + player.width / 2, player.y + player.height / 2);
+        ctx.rotate(player.rotation);
+        ctx.drawImage(assets.player, -player.width / 2, -player.height / 2, player.width, player.height);
+        ctx.restore();
+      }
+    }
+
+    // Main game loop
+    function gameLoop() {
+      update();
+      draw();
+      requestAnimationFrame(gameLoop);
+    }
+
+    // Resize handling
+    window.addEventListener('resize', () => {
+      const prevScale = window.gameScale || 1;
+      initCanvas();
+      // Rescale current player and existing objects to new scale
+      const scaleFactor = window.gameScale / prevScale;
+      player.x *= scaleFactor;
+      player.y *= scaleFactor;
+      player.width = PLAYER_BASE_WIDTH * window.gameScale;
+      player.height = PLAYER_BASE_HEIGHT * window.gameScale;
+      pipes.forEach(p => {
+        p.x *= scaleFactor;
+        p.width = PIPE_WIDTH * window.gameScale;
+        p.topHeight *= scaleFactor;
+        p.bottomY *= scaleFactor;
+        p.bottomHeight *= scaleFactor;
+      });
+      coins.forEach(c => {
+        c.x *= scaleFactor;
+        c.y *= scaleFactor;
+        c.width = 40 * window.gameScale;
+        c.height = 40 * window.gameScale;
+      });
+    }, { passive: true });
+
+    // Controls
+    canvas.addEventListener('click', () => {
+      if (gameState === 'ready') startGame();
+      else flap();
+    });
+
+    canvas.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      if (gameState === 'ready') startGame();
+      else flap();
+    }, { passive: false });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.code === 'Space' || e.code === 'ArrowUp') {
+        e.preventDefault();
+        if (gameState === 'ready') startGame();
+        else flap();
+      } else if (e.code === 'KeyR') {
+        if (gameState === 'gameOver') restartGame();
+      }
+    });
+
+    startBtn.addEventListener('click', startGame);
+    restartBtn.addEventListener('click', restartGame);
+
+    // Initialize
+    function init() {
+      initCanvas();
+      initAssets();
+      updateScore();
+      gameLoop();
+    }
+    window.addEventListener('load', init, { once: true });
+  </script>
+</body>
+</html>
